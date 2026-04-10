@@ -1,0 +1,85 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Realtime Analytics Dashboard</title>
+    <style>
+      body { font-family: Arial, sans-serif; margin: 24px; }
+      .row { display: flex; gap: 16px; margin-bottom: 16px; }
+      .card { border: 1px solid #ddd; border-radius: 8px; padding: 12px; width: 280px; }
+      #log { max-height: 360px; overflow: auto; border: 1px solid #ddd; padding: 8px; }
+      button { margin-right: 8px; }
+    </style>
+  </head>
+  <body>
+    <h1>Realtime Analytics Dashboard</h1>
+    <div class="row">
+      <div class="card"><h3>Traffic</h3><div id="traffic">-</div></div>
+      <div class="card"><h3>Errors</h3><div id="errors">-</div></div>
+      <div class="card"><h3>Sales</h3><div id="sales">-</div></div>
+    </div>
+
+    <div>
+      <button onclick="control('start')">Start Stream</button>
+      <button onclick="control('stop')">Stop Stream</button>
+      <button onclick="toggle('traffic')">Toggle Traffic</button>
+      <button onclick="toggle('errors')">Toggle Errors</button>
+      <button onclick="toggle('sales')">Toggle Sales</button>
+    </div>
+
+    <h3>Connection: <span id="status">disconnected</span></h3>
+    <pre id="log"></pre>
+
+    <script>
+      const token = "demo-token";
+      let ws;
+      const subscribed = new Set(["traffic", "errors", "sales"]);
+      const statusEl = document.getElementById("status");
+      const logEl = document.getElementById("log");
+
+      function connect() {
+        const protocol = location.protocol === "https:" ? "wss" : "ws";
+        ws = new WebSocket(`${protocol}://${location.host}/ws?token=${token}`);
+
+        ws.onopen = () => {
+          statusEl.textContent = "connected";
+          log("Connected");
+        };
+
+        ws.onclose = () => {
+          statusEl.textContent = "reconnecting...";
+          setTimeout(connect, 1500);
+        };
+
+        ws.onmessage = (event) => {
+          const msg = JSON.parse(event.data);
+          if (msg.type === "update") {
+            document.getElementById(msg.channel).textContent = `${msg.value} @ ${new Date(msg.timestamp).toLocaleTimeString()}`;
+          }
+          log(JSON.stringify(msg));
+        };
+      }
+
+      function toggle(channel) {
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        if (subscribed.has(channel)) {
+          ws.send(JSON.stringify({ type: "unsubscribe", channel }));
+          subscribed.delete(channel);
+        } else {
+          ws.send(JSON.stringify({ type: "subscribe", channel }));
+          subscribed.add(channel);
+        }
+      }
+
+      async function control(action) {
+        await fetch(`/api/control/${action}`, { method: "POST" });
+      }
+
+      function log(line) {
+        logEl.textContent = `${line}\n${logEl.textContent}`.slice(0, 8000);
+      }
+
+      connect();
+    </script>
+  </body>
+</html>

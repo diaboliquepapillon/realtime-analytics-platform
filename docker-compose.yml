@@ -1,0 +1,24 @@
+version: "3.8"
+
+services:
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      PORT: 8080
+      WS_PATH: /ws
+      USE_REDIS: "true"
+      REDIS_URL: redis://redis:6379
+      STREAM_INTERVAL_MS: 1000
+      MAX_EVENTS_IN_MEMORY: 5000
+      AUTH_TOKEN: demo-token
+    ports:
+      - "8080:8080"
+    depends_on:
+      - redis
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
