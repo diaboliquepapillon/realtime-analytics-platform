@@ -1,40 +1,79 @@
 <!doctype html>
-<html>
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <title>Standalone Realtime Client</title>
-    <style>
-      body { font-family: Arial, sans-serif; margin: 20px; }
-      #events { border: 1px solid #ccc; max-height: 400px; overflow: auto; padding: 8px; }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Realtime Analytics Dashboard (Demo)</title>
+    <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
-    <h2>Standalone Client (for multi-tab testing)</h2>
-    <label>Server URL: <input id="url" value="ws://localhost:8080/ws?token=demo-token" size="50" /></label>
-    <button id="connect">Connect</button>
-    <button id="disconnect">Disconnect</button>
-    <div id="status">Disconnected</div>
-    <pre id="events"></pre>
+    <div class="page">
+      <header class="header">
+        <div>
+          <div class="title">Realtime Analytics Dashboard</div>
+          <div class="subtitle">
+            WebSocket subscriptions + Redis fan-out + Postgres history (demo backend)
+          </div>
+        </div>
+        <div class="pill" id="connPill">disconnected</div>
+      </header>
 
-    <script>
-      let ws;
-      const events = document.getElementById('events');
-      const status = document.getElementById('status');
+      <section class="panel">
+        <div class="row">
+          <label class="label" for="baseUrl">Backend base URL</label>
+          <input
+            id="baseUrl"
+            class="input input-wide"
+            type="url"
+            placeholder="Leave empty if this page is served by the API (e.g. http://localhost:8080)"
+            autocomplete="off"
+          />
+        </div>
+        <div class="row">
+          <label class="label" for="token">API token</label>
+          <input id="token" class="input" autocomplete="off" />
+          <button id="connectBtn" class="btn primary">Connect</button>
+          <button id="disconnectBtn" class="btn" disabled>Disconnect</button>
+        </div>
+        <div class="row subtle">
+          Token must match <code>API_TOKEN</code> in <code>server/.env</code> (Compose default:
+          <code>dev-token-change-me</code>). Wrong token closes the socket before connect (HTTP 401).
+        </div>
+        <div class="row subtle" id="wsPreview"></div>
+      </section>
 
-      function log(msg) {
-        events.textContent = `${msg}\n${events.textContent}`.slice(0, 10000);
-      }
+      <section class="grid">
+        <div class="panel">
+          <div class="panelTitle">Live metrics</div>
+          <table class="table" aria-label="Live metrics">
+            <thead>
+              <tr>
+                <th>topic</th>
+                <th class="num">value</th>
+                <th>last update</th>
+              </tr>
+            </thead>
+            <tbody id="metricRows"></tbody>
+          </table>
+        </div>
 
-      function connect() {
-        const url = document.getElementById('url').value;
-        ws = new WebSocket(url);
-        ws.onopen = () => status.textContent = 'Connected';
-        ws.onclose = () => status.textContent = 'Disconnected';
-        ws.onmessage = (e) => log(e.data);
-      }
+        <div class="panel">
+          <div class="panelTitle">Event log</div>
+          <pre id="log" class="log"></pre>
+        </div>
+      </section>
 
-      document.getElementById('connect').onclick = connect;
-      document.getElementById('disconnect').onclick = () => ws && ws.close();
-    </script>
+      <section class="panel">
+        <div class="panelTitle">Controls (REST)</div>
+        <div class="row">
+          <button id="fetchHistory" class="btn">GET /data</button>
+          <button id="startStream" class="btn">POST /control start</button>
+          <button id="stopStream" class="btn danger">POST /control stop</button>
+        </div>
+        <pre id="restOut" class="log small"></pre>
+      </section>
+    </div>
+
+    <script src="/app.js"></script>
   </body>
 </html>

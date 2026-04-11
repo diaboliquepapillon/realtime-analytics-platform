@@ -1,131 +1,165 @@
-# Realtime Analytics System
+# Realtime Analytics Platform
 
-Production-style realtime backend that streams analytics metrics over WebSockets to many concurrent clients, with REST APIs for control and snapshots.
+## 1. Project Title
 
-## Why this project idea
-This implements a **live analytics dashboard** (recommended), which is data-heavy and demonstrates backend patterns commonly used in observability and BI systems:
-- high-frequency event streams
-- fan-out to many clients
-- channel-based subscriptions
-- REST + WebSocket hybrid APIs
-- Redis pub/sub ready for horizontal scaling
+**Realtime Analytics Platform** — Live metric streaming over WebSockets with Redis-backed horizontal fan-out, PostgreSQL historical storage, and a minimal dashboard client.
 
-## Tech stack and rationale
-- **Backend:** Node.js + Express + `ws` (full control over protocol and performance)
-- **Realtime transport:** WebSockets (`ws`)
-- **Scaling layer:** Redis pub/sub via `ioredis` (optional fallback to in-process bus)
-- **Storage:** in-memory bounded event store (fast demo; easy to swap for PostgreSQL/Timescale)
-- **Frontend:** minimal HTML/JS dashboard for validation
-- **Containerization:** Docker + docker-compose
+## 2. Overview
 
-## Architecture
-- `server/src/index.ts`: composition root (creates stream, pub/sub, HTTP server, WebSocket gateway)
-- `server/src/core/websocket-gateway.ts`: connection lifecycle, auth, subscriptions, broadcast routing, rate limit
-- `server/src/services/pubsub.ts`: Redis-backed event bus (or in-process fallback)
-- `server/src/services/stream-controller.ts`: start/stop generator loop
-- `server/src/services/data-generator.ts`: synthetic analytics events
-- `server/src/core/event-store.ts`: bounded in-memory historical snapshots
-- `server/src/routes/*`: REST endpoints (`/data`, `/control/*`, `/health`)
-- `server/src/public/index.html`: embedded dashboard client
-- `client/index.html`: standalone client for multi-window testing
+This project implements a **reference-style realtime analytics backend**: a worker produces structured metric batches, publishes them to **Redis pub/sub**, and API instances **persist** batches to **PostgreSQL** while **pushing** filtered updates to subscribed WebSocket clients. It addresses the gap between **durable history** (REST) and **low-latency live views** (WebSockets) without pretending Redis is a system of record. The outcome is a credible portfolio artifact that mirrors how teams split **ingestion, bus, API, and UI** in production systems.
 
-## REST vs WebSockets in this system
-- REST is used for:
-  - current health and control plane (`/api/health`, `/api/control/start`, `/api/control/stop`)
-  - pull snapshots (`/api/data`)
-- WebSockets are used for:
-  - low-latency push updates (`/ws`)
-  - channel subscribe/unsubscribe without reopening connections
+## 3. Key Features
 
-## WebSocket protocol
-### Server -> Client
-```json
-{ "type": "update", "channel": "traffic", "timestamp": "2026-01-01T00:00:00.000Z", "value": 1234, "nodeId": "123-abc" }
+- **WebSocket gateway** with token-based handshake (`GET /ws?token=...`), topic subscriptions, and per-connection inbound limits.
+- **Targeted fan-out**: clients subscribe to metric topics (or `*`) instead of receiving global broadcasts.
+- **Redis pub/sub** for cross-process delivery so multiple API instances can receive the same metric stream.
+- **PostgreSQL persistence** of metric batches with idempotent inserts suitable for multi-writer demos.
+- **REST control plane** to start/stop the synthetic stream via Redis control messages (split worker/API in Docker).
+- **Operational endpoints**: `GET /health` (database and Redis checks), `GET /meta` (service map).
+- **Rate-limited REST** (`express-rate-limit`) and structured logging (`pino`).
+- **Load helper**: CLI script to open many WebSocket clients and count `update` messages.
+- **Netlify-ready static client**: `netlify.toml` publishes `client/`; production deployments typically pair this with a separately hosted API.
+
+## 4. Tech Stack
+
+**Backend**
+
+- Node.js (ES modules), Express, `ws` (WebSocket server)
+- `ioredis` (Redis)
+- `pg` (PostgreSQL)
+
+**Data & messaging**
+
+- PostgreSQL 16 (historical batches)
+- Redis 7 (pub/sub channels for metrics and control)
+
+**Frontend**
+
+- Static HTML/CSS/JS (`client/`), served by the API in development
+
+**Infrastructure & tooling**
+
+- Docker Compose (`docker/docker-compose.yml`)
+- Netlify static hosting config (`netlify.toml`)
+
+## 5. Architecture / Approach
+
+A **worker** (or embedded timer in `SIMULATOR_MODE=embedded`) generates **metric batches** on a fixed tick and publishes JSON to a Redis channel (default `analytics:metrics`). Every **API** process subscribes to that channel. On each message, the API:
+
+1. **Writes** the batch to Postgres using an idempotent pattern (`ON CONFLICT` on `event_id`) so duplicate delivery does not corrupt history.
+2. **Fans out** WebSocket `update` messages only to clients whose topic subscriptions match.
+
+Control commands use a separate Redis channel (`analytics:control`). In **external** mode (Compose), the worker owns the simulator; the API forwards `POST /control` to Redis so the worker starts or stops generation—closer to how ingestion and serving are separated in production.
+
+**Design choices:** Redis pub/sub for cheap cross-instance fan-in; Postgres for queryable history; explicit WebSocket protocol version field (`v`) for forward compatibility; minimal UI to validate reconnect and subscription behavior under load.
+
+## 6. Installation & Setup
+
+**Prerequisites**
+
+- Node.js **20+**
+- PostgreSQL **16+** and Redis **7+** (local installs or Docker)
+
+**Clone and install**
+
+```bash
+git clone https://github.com/diaboliquepapillon/realtime-analytics-platform.git
+cd realtime-analytics-platform/server
+npm install
 ```
 
-### Client -> Server
-```json
-{ "type": "subscribe", "channel": "traffic" }
-```
-```json
-{ "type": "unsubscribe", "channel": "traffic" }
-```
-```json
-{ "type": "ping" }
+**Environment**
+
+```bash
+cp .env.example .env
+# Edit .env: DATABASE_URL, REDIS_URL, API_TOKEN as needed.
 ```
 
-## Scaling model
-- **Single instance:** in-process event bus broadcasts to local sockets
-- **Multi-instance:** each node publishes to Redis channel; all nodes subscribe and fan-out to local sockets
-- **Targeted fan-out:** per-client channel subscriptions (`traffic`, `errors`, `sales`)
-- **Backpressure guard:** inbound socket message rate limiting (10 msg/sec per client)
-- **Connection auth:** simple bearer/query token (`AUTH_TOKEN`)
+Ensure the Postgres database and credentials match `DATABASE_URL`.
 
-## Run locally (without Docker)
-1. Install dependencies:
-   - `cd server`
-   - `npm install`
-2. Start Redis (optional but recommended):
-   - `docker run --rm -p 6379:6379 redis:7-alpine`
-3. Start server:
-   - `cp .env.example .env` (optional)
-   - `npm run dev`
-4. Open dashboard:
-   - [http://localhost:8080](http://localhost:8080)
+## 7. Usage
 
-## Run with Docker Compose
-From project root:
-- `docker compose up --build`
-- Open [http://localhost:8080](http://localhost:8080)
+**Run API only (embedded simulator — simplest local path)**
 
-## API reference
-- `GET /api/health` -> server health, stream state, client count
-- `GET /api/data?limit=50` -> per-channel snapshot history
-- `POST /api/control/start` -> start event stream
-- `POST /api/control/stop` -> stop event stream
-
-## Testing multiple clients
-- Open multiple browser tabs on [http://localhost:8080](http://localhost:8080)
-- Open `client/index.html` in separate windows for more socket clients
-- Run synthetic load test:
-  - `cd server`
-  - `npx tsx src/utils/load-test.ts 100 20000 ws://localhost:8080/ws?token=demo-token`
-
-## Teaching notes
-### How WebSocket connections are maintained
-- HTTP upgrade performs handshake once.
-- Server keeps each socket open in memory and tracks client state (subscriptions, rate limiter).
-- Keepalive can be implemented with ping/pong; here `ping`/`pong` message type is included.
-
-### How broadcasting works internally
-- Incoming generated events are published to pub/sub.
-- On every node, events are consumed and passed to the WebSocket gateway.
-- Gateway checks each connected client's subscription set and sends only matching channels.
-
-### Trade-offs vs polling
-- WebSockets reduce latency and avoid constant request overhead.
-- Polling is simpler and cache-friendly but wastes bandwidth and increases staleness.
-- WebSockets require connection lifecycle handling and horizontal scaling strategy.
-
-### Real-world challenges
-- Connection limits and memory pressure with very high concurrency
-- Cross-node state (presence/subscriptions) and sticky-session strategy
-- Backpressure and slow-consumer management
-- Ordering guarantees across distributed publishers
-- AuthN/AuthZ hardening (JWT validation, key rotation, per-channel ACL)
-
-## Project structure
-```text
-project/
-  server/
-  client/
-  docker/
-  README.md
+```bash
+cd server
+npm run dev
 ```
 
-## Production hardening next steps
-- Persist events to PostgreSQL/TimescaleDB for durable history
-- Add OpenTelemetry + Prometheus metrics
-- Implement heartbeat and dead-connection detection
-- Add structured logging + correlation IDs
-- Add Kubernetes deployment with HPA and Redis Sentinel/Cluster
+Open `http://localhost:8080/` and use the token from `API_TOKEN` when connecting the WebSocket client.
+
+**Run split worker + API (closer to production topology)**
+
+Terminal A — API in external mode (no embedded timer driving Redis publish from this process for metrics; worker publishes):
+
+```bash
+cd server
+SIMULATOR_MODE=external npm run dev
+```
+
+Terminal B — worker:
+
+```bash
+cd server
+npm run worker
+```
+
+**Docker Compose (Postgres + Redis + worker + API)**
+
+```bash
+cd docker
+docker compose up --build
+```
+
+Default token in Compose: `dev-token-change-me` (see `docker/docker-compose.yml`).
+
+**REST examples**
+
+```bash
+curl -s http://localhost:8080/health
+curl -s -H "Authorization: Bearer dev-token-change-me" "http://localhost:8080/data?limit=20"
+curl -s -X POST http://localhost:8080/control \
+  -H "Authorization: Bearer dev-token-change-me" \
+  -H "Content-Type: application/json" \
+  -d '{"action":"stop"}'
+```
+
+**WebSocket load simulation**
+
+```bash
+cd server
+API_TOKEN=dev-token-change-me node scripts/fake-clients.js --clients 200 --seconds 30
+```
+
+**Netlify (dashboard only)**
+
+Connect the repository in Netlify; `netlify.toml` sets `publish = "client"`. Host the `server` elsewhere and point the UI to that API/WSS origin if not same-origin.
+
+## 8. Results / Output
+
+- **`GET /health`**: JSON with service status plus dependency checks (Postgres and Redis connectivity).
+- **WebSocket**: After subscribe, clients receive `update` messages with `topic`, `timestamp`, `eventId`, and `payload` (numeric metric values for dashboard rows).
+- **`GET /data`**: Authenticated JSON list of recent persisted batches for historical inspection.
+- **`fake-clients.js`**: Prints aggregate counts (e.g., total `update` messages received and implied throughput over the run) for quick regression of fan-out under many connections.
+
+Exact throughput depends on hardware, `STREAM_TICK_MS`, subscription breadth, and client count.
+
+## 9. Key Learnings
+
+- **Separation of concerns**: durable history (Postgres) and realtime transport (Redis + WebSockets) solve different problems; combining them naively creates false guarantees.
+- **Idempotency at the boundary**: multi-instance delivery and retries make **`event_id` deduplication** necessary before claiming “exactly-once” semantics.
+- **Fan-out cost dominates** at scale: topic-filtered sends beat blind broadcast but still require careful backpressure and observability.
+- **Redis pub/sub is ephemeral**: subscribers that are offline miss messages—acceptable for “latest metrics,” unacceptable for billing or audit trails.
+- **Operations matter as much as features**: health checks, rate limits, and graceful shutdown paths are what differentiate demos from credible systems.
+
+## 10. Future Improvements
+
+- Replace synthetic worker with **OTel / Prometheus**-compatible ingestion and schema-defined metric types.
+- Add **JWT** (short-lived) and **per-tenant topic ACLs** for WebSocket subscriptions.
+- Introduce **Kafka or NATS** where replay, ordering, or higher durability is required than Redis pub/sub.
+- **Horizontal autoscaling** probes on connection count and Redis lag; optional **sticky sessions** or **shared subscription registry** for very large socket counts.
+- Expand the dashboard with **charts**, alert thresholds, and **E2E tests** for the WebSocket protocol.
+
+## License
+
+Specify a license (e.g., MIT) if you intend open redistribution; omit if the repository is presentation-only.
